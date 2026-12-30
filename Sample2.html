@@ -1,1 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+  <title>Chitrakoot Dham 3D Explorer (Offline Edition)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { overflow: hidden; background: #1a120b; color: #fff; user-select: none; touch-action: none; }
+    canvas { display: block; width: 100vw; height: 100vh; }
 
+    .panel {
+      position: fixed; background: rgba(22, 15, 9, 0.84);
+      backdrop-filter: blur(8px); border: 1px solid rgba(255, 196, 107, 0.35);
+      border-radius: 12px; padding: 10px 14px; z-index: 10;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+    #hud { top: 12px; left: 12px; max-width: 280px; }
+    #hud h1 { font-size: 15px; color: #ffca6b; margin-bottom: 3px; }
+    .stats { display: flex; gap: 10px; font-size: 12px; margin-top: 6px; flex-wrap: wrap; }
+    .pill { background: rgba(255, 196, 107, 0.16); padding: 3px 8px; border-radius: 99px; }
+
+    #sidebar { top: 12px; right: 12px; width: 195px; max-height: 55vh; overflow-y: auto; }
+    .dest-btn {
+      width: 100%; text-align: left; background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.14); border-radius: 8px;
+      color: #f8ead6; padding: 6px 8px; margin-top: 5px;
+      cursor: pointer; font-size: 11.5px; display: flex; justify-content: space-between;
+    }
+    .dest-btn:hover { background: rgba(255, 196, 107, 0.25); }
+    .dest-btn.visited { border-color: #6ee7b7; background: rgba(16, 185, 129, 0.2); }
+
+    #info {
+      bottom: 16px; left: 50%; transform: translateX(-50%);
+      width: min(440px, 90vw); text-align: center; display: none;
+    }
+    #info h2 { font-size: 15px; color: #ffca6b; margin-bottom: 4px; }
+    #info p { font-size: 12px; color: #efe0ce; margin-bottom: 8px; }
+    .btn {
+      background: linear-gradient(135deg, #f59e0b, #d97706); color: #1a120b;
+      border: none; padding: 7px 14px; border-radius: 8px; font-weight: 700;
+      font-size: 12px; cursor: pointer; margin: 2px;
+    }
+    .btn.sec { background: rgba(255,255,255,0.15); color: #fff; border: 1px solid rgba(255,255,255,0.25); }
+
+    /* Touch / Click D-Pad */
+    #dpad {
+      position: fixed; bottom: 16px; left: 16px;
+      display: grid; grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(2, 42px);
+      gap: 4px; z-index: 15;
+    }
+    .pad-btn {
+      background: rgba(22, 15, 9, 0.72); border: 1px solid rgba(255, 196, 107, 0.4);
+      color: #ffca6b; border-radius: 8px; font-size: 16px; font-weight: bold;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .pad-btn:active { background: rgba(255, 196, 107, 0.4); }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div class="panel" id="hud">
+    <h1>Chitrakoot Dham Explorer</h1>
+    <div style="font-size:11px; color:#e2cbb0;">Use WASD / Arrows or on-screen pad</div>
+    <div class="stats">
+      <div class="pill">Darshan: <strong id="c-darshan">0/8</strong></div>
+      <div class="pill">Prasad: <strong id="c-prasad">0</strong></div>
+      <div class="pill">Diyas: <strong id="c-diya">0</strong></div>
+    </div>
+    <div style="margin-top:8px;">
+      <button class="btn sec" id="btn-time">Evening Aarti</button>
+      <button class="btn" id="btn-zoom">Zoom +</button>
+    </div>
+  </div>
+
+  <div class="panel" id="sidebar">
+    <div style="font-size:12px; font-weight:700; color:#ffca6b;">Fast Travel</div>
+    <div id="dest-list"></div>
+  </div>
+
+  <div class="panel" id="info">
+    <h2 id="info-title"></h2>
+    <p id="info-desc"></p>
+    <button class="btn" id="btn-action">Offer Prayer / Collect Prasad</button>
+    <button class="btn sec" id="btn-close">Close</button>
+  </div>
+
+  <div id="dpad">
+    <div></div><button class="pad-btn" data-dir="up">▲</button><div></div>
+    <button class="pad-btn" data-dir="left">◄</button>
+    <button class="pad-btn" data-dir="down">▼</button>
+    <button class="pad-btn" data-dir="right">►</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const landmarks = [
+      { id: 'ramghat', name: 'Ram Ghat', x: 0, y: 120, color: '#ffa726', h: 35, desc: 'Sacred steps on the Mandakini River famous for evening Aarti & floating diyas.' },
+      { id: 'kamadgiri', name: 'Kamadgiri Parvat', x: -320, y: -180, color: '#e65100', h: 95, desc: 'Sacred forested hill where pilgrims perform the peaceful Parikrama.' },
+      { id: 'bharatmilap', name: 'Bharat Milap', x: -120, y: -260, color: '#ffcc80', h: 48, desc: 'Temple commemorating the emotional reunion of Bharat and Lord Rama.' },
+      { id: 'hanumandhara', name: 'Hanuman Dhara', x: 340, y: -210, color: '#ff7043', h: 85, desc: 'Hilltop shrine dedicated to Lord Hanuman overlooking Chitrakoot.' },
+      { id: 'janakikund', name: 'Janaki Kund', x: 260, y: 110, color: '#26c6da', h: 25, desc: 'Peaceful riverside bathing spot associated with Goddess Sita.' },
+      { id: 'sphatikshila', name: 'Sphatik Shila', x: 460, y: 140, color: '#b0bec5', h: 30, desc: 'Crystal-like boulder along the river steeped in Ramayana legends.' },
+      { id: 'guptgodavari', name: 'Gupt Godavari', x: -380, y: 240, color: '#8d6e63', h: 55, desc: 'Twin natural caves with a shallow stream flowing inside.' },
+      { id: 'ganeshbagh', name: 'Ganesh Bagh', x: 300, y: 290, color: '#d84315', h: 50, desc: '19th-century temple complex and ornate stepwell (Mini Khajuraho).' }
+    ];
+
+    const trees = Array.from({ length: 120 }, () => ({
+      x: (Math.random() - 0.5) * 1400,
+      y: (Math.random() - 0.5) * 900,
+      s: 12 + Math.random() * 14
+    })).filter(t => Math.abs(t.y - 160) > 65);
+
+    const state = {
+      px: 0, py: 40,
+      visited: new Set(), prasad: 0, diyas: 0,
+      evening: false, zoom: 1,
+      active: null, floatingDiyas: []
+    };
+
+    const keys = {};
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    // Touch / Click D-Pad support
+    const padState = { up: false, down: false, left: false, right: false };
+    document.querySelectorAll('.pad-btn').forEach(btn => {
+      const dir = btn.dataset.dir;
+      const start = e => { e.preventDefault(); padState[dir] = true; };
+      const end = e => { e.preventDefault(); padState[dir] = false; };
+      btn.addEventListener('mousedown', start);
+      btn.addEventListener('mouseup', end);
+      btn.addEventListener('mouseleave', end);
+      btn.addEventListener('touchstart', start);
+      btn.addEventListener('touchend', end);
+    });
+
+    function renderSidebar() {
+      const list = document.getElementById('dest-list');
+      list.innerHTML = '';
+      landmarks.forEach(lm => {
+        const b = document.createElement('button');
+        b.className = 'dest-btn' + (state.visited.has(lm.id) ? ' visited' : '');
+        b.innerHTML = `<span>${lm.name}</span><span>${state.visited.has(lm.id) ? '✓' : 'Go'}</span>`;
+        b.onclick = () => { state.px = lm.x; state.py = lm.y + 42; };
+        list.appendChild(b);
+      });
+    }
+    renderSidebar();
+
+    document.getElementById('btn-time').onclick = (e) => {
+      state.evening = !state.evening;
+      e.target.textContent = state.evening ? 'Daylight' : 'Evening Aarti';
+      if (state.evening && state.floatingDiyas.length === 0) {
+        for (let i = 0; i < 14; i++) {
+          state.floatingDiyas.push({ x: (Math.random() - 0.5) * 900, y: 145 + Math.random() * 45 });
+        }
+      }
+    };
+
+    document.getElementById('btn-zoom').onclick = (e) => {
+      state.zoom = state.zoom === 1 ? 1.35 : state.zoom === 1.35 ? 0.75 : 1;
+      e.target.textContent = `Zoom ${state.zoom}x`;
+    };
+
+    document.getElementById('btn-action').onclick = () => {
+      if (!state.active) return;
+      state.visited.add(state.active.id);
+      document.getElementById('c-darshan').textContent = `${state.visited.size}/${landmarks.length}`;
+      if (state.active.id === 'ramghat') {
+        state.diyas++;
+        document.getElementById('c-diya').textContent = state.diyas;
+        state.floatingDiyas.push({ x: state.px + (Math.random() - 0.5) * 60, y: 155 + Math.random() * 25 });
+      } else {
+        state.prasad++;
+        document.getElementById('c-prasad').textContent = state.prasad;
+      }
+      renderSidebar();
+    };
+    document.getElementById('btn-close').onclick = () => document.getElementById('info').style.display = 'none';
+
+    function drawBuilding3D(sx, sy, w, d, h, color) {
+      // Base shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 6, w * 0.7, d * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Main 3D tower
+      ctx.fillStyle = color;
+      ctx.fillRect(sx - w / 2, sy - h, w, h);
+
+      // Side shading
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(sx, sy - h, w / 2, h);
+
+      // Shikhara / Dome
+      ctx.fillStyle = '#ffd166';
+      ctx.beginPath();
+      ctx.moveTo(sx - w / 2 - 4, sy - h);
+      ctx.lineTo(sx, sy - h - 26);
+      ctx.lineTo(sx + w / 2 + 4, sy - h);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function loop() {
+      // Movement
+      const speed = 4.2;
+      if (keys['KeyW'] || keys['ArrowUp'] || padState.up) state.py -= speed;
+      if (keys['KeyS'] || keys['ArrowDown'] || padState.down) state.py += speed;
+      if (keys['KeyA'] || keys['ArrowLeft'] || padState.left) state.px -= speed;
+      if (keys['KeyD'] || keys['ArrowRight'] || padState.right) state.px += speed;
+      state.px = Math.max(-620, Math.min(620, state.px));
+      state.py = Math.max(-380, Math.min(400, state.py));
+
+      // Background
+      ctx.fillStyle = state.evening ? '#223321' : '#58823c';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.save();
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.scale(state.zoom, state.zoom);
+      ctx.translate(-state.px, -state.py);
+
+      // Mandakini River
+      ctx.fillStyle = state.evening ? '#163b50' : '#1e88a8';
+      ctx.fillRect(-900, 125, 1800, 75);
+
+      // Sandstone roads
+      ctx.strokeStyle = state.evening ? '#80694f' : '#c9ab82';
+      ctx.lineWidth = 22;
+      ctx.beginPath();
+      ctx.moveTo(-450, 40); ctx.lineTo(480, 40);
+      ctx.moveTo(0, -260); ctx.lineTo(0, 120);
+      ctx.moveTo(-320, -180); ctx.lineTo(0, 40);
+      ctx.moveTo(340, -210); ctx.lineTo(0, 40);
+      ctx.stroke();
+
+      // Floating Diyas
+      state.floatingDiyas.forEach(d => {
+        d.x += 0.4;
+        if (d.x > 600) d.x = -600;
+        ctx.fillStyle = '#ffae00';
+        ctx.beginPath(); ctx.arc(d.x, d.y, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(255,190,60,0.35)';
+        ctx.beginPath(); ctx.arc(d.x, d.y, 11, 0, Math.PI * 2); ctx.fill();
+      });
+
+      // Trees
+      trees.forEach(t => {
+        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+        ctx.beginPath(); ctx.ellipse(t.x, t.y + 4, t.s * 0.7, t.s * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = state.evening ? '#1a381b' : '#2f612d';
+        ctx.beginPath(); ctx.arc(t.x, t.y - 6, t.s, 0, Math.PI * 2); ctx.fill();
+      });
+
+      // Landmarks
+      let near = null;
+      landmarks.forEach(lm => {
+        drawBuilding3D(lm.x, lm.y, 42, 30, lm.h, lm.color);
+        ctx.fillStyle = '#fff8e1';
+        ctx.font = 'bold 12px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(lm.name, lm.x, lm.y + 22);
+        if (Math.hypot(state.px - lm.x, state.py - lm.y) < 75) near = lm;
+      });
+
+      // Player Avatar
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.beginPath(); ctx.ellipse(state.px, state.py + 5, 11, 6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff8f00';
+      ctx.fillRect(state.px - 8, state.py - 20, 16, 22);
+      ctx.fillStyle = '#f5cba7';
+      ctx.beginPath(); ctx.arc(state.px, state.py - 26, 7, 0, Math.PI * 2); ctx.fill();
+
+      ctx.restore();
+
+      // Update info card
+      const info = document.getElementById('info');
+      if (near) {
+        state.active = near;
+        document.getElementById('info-title').textContent = near.name;
+        document.getElementById('info-desc').textContent = near.desc;
+        document.getElementById('btn-action').textContent =
+          near.id === 'ramghat' ? 'Light Diya at Ram Ghat' : 'Offer Prayer / Collect Prasad';
+        info.style.display = 'block';
+      } else {
+        state.active = null;
+        info.style.display = 'none';
+      }
+
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
